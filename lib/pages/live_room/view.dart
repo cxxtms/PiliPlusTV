@@ -249,6 +249,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         plPlayerController: plPlayerController,
         onSendDanmaku: liveController.onSendDanmaku,
         onRefresh: liveController.queryLiveUrl,
+        liveController: liveController,
         child: child,
       );
     }

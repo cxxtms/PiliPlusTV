@@ -12,7 +12,7 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kReleaseMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
@@ -26,7 +26,7 @@ abstract final class Update {
 
   // 检查更新
   static Future<void> checkUpdate([bool isAuto = true]) async {
-    if (kDebugMode) return;
+    if (!kReleaseMode) return;
     SmartDialog.dismiss();
     try {
       final res = await Request().get(
@@ -183,7 +183,9 @@ abstract final class Update {
   }
 
   static String? _leadingVersion(String value) =>
-      RegExp(r'^(\d+\.\d+\.\d+)').firstMatch(value.trim())?.group(1);
+      RegExp(r'^v?(\d+\.\d+\.\d+(?:-tv\.\d+)?)')
+          .firstMatch(value.trim())
+          ?.group(1);
 
   static String? _releaseUpstreamVersion(Map data, String releaseName) {
     final String tag = data['tag_name'] is String

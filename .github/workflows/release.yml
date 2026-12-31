@@ -1,0 +1,41 @@
+name: Android release
+
+# Builds with the shared workflow of this organization. A new version in
+# tool/tv/ci/version.properties on main is published as a GitHub release.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tool/tv/ci/version.properties'
+      - '.github/workflows/release.yml'
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Publish a GitHub release'
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: cxxtms/workflows/.github/workflows/android-release.yml@main
+    secrets: inherit
+    with:
+      app-name: PiliPlusTV
+      # Stands in for the Gradle project the shared workflow expects.
+      working-directory: tool/tv/ci
+      java-version: '21'
+      version-file: version.properties
+      checksums: single
+      # The updater in the app takes the first file with the name of its ABI.
+      apks: |
+        PiliPlusTV-{version}-armeabi-v7a.apk ../../../build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+        PiliPlusTV-{version}-arm64-v8a.apk ../../../build/app/outputs/flutter-apk/app-arm64-v8a-release.apk

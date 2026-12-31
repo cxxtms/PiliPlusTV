@@ -101,3 +101,6 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// The Android TV version: package name, TV launcher entry and release signing.
+apply(from = "tv.gradle")

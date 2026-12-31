@@ -11,6 +11,8 @@ import 'package:PiliPlus/pages/setting/common_setting.dart';
 import 'package:PiliPlus/pages/setting/setting_layout.dart';
 import 'package:PiliPlus/pages/setting/widgets/multi_select_dialog.dart';
 import 'package:PiliPlus/pages/webdav/view.dart';
+import 'package:PiliPlus/tv/settings/tv_setting_page.dart';
+import 'package:PiliPlus/tv/tv_mode.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/utils.dart';
@@ -179,6 +181,7 @@ class _SettingPageState extends State<SettingPage> {
                         : Text(item.subtitle!, style: subTitleStyle),
                   ),
                 ),
+            if (TvMode.enabled) TvSettingPage.tile(titleStyle),
             ListTile(
               onTap: () => LoginPageController.switchAccountDialog(context),
               leading: const Icon(Icons.switch_account_outlined),

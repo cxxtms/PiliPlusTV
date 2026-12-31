@@ -69,6 +69,8 @@ import 'package:PiliPlus/pages/video/view.dart';
 import 'package:PiliPlus/pages/webview/view.dart';
 import 'package:PiliPlus/pages/whisper/view.dart';
 import 'package:PiliPlus/pages/whisper_detail/view.dart';
+import 'package:PiliPlus/tv/login/tv_login_page.dart';
+import 'package:PiliPlus/tv/tv_mode.dart';
 import 'package:get/get.dart';
 
 class Routes {
@@ -138,7 +140,10 @@ class Routes {
     // 系统消息
     GetPage(name: '/sysMsg', page: () => const SysMsgPage()),
     // 登录页面
-    GetPage(name: '/loginPage', page: () => const LoginPage()),
+    GetPage(
+      name: '/loginPage',
+      page: () => TvMode.enabled ? const TvLoginPage() : const LoginPage(),
+    ),
     // 用户动态
     GetPage(name: '/memberDynamics', page: () => const MemberDynamicsPage()),
     // 日志

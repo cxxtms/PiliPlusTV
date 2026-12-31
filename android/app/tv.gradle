@@ -1,0 +1,58 @@
+// Everything the Android TV version changes in the Android build. It is applied
+// from the last line of build.gradle.kts, so that file and the manifest stay as
+// upstream has them and merges stay simple.
+
+android {
+    sourceSets {
+        main {
+            java.srcDir 'src/tv/java'
+            res.srcDir 'src/tv/res'
+        }
+        // Merged into the main manifest: the TV launcher entry, the banner and
+        // the features a TV does not have.
+        debug.manifest.srcFile 'src/tv/AndroidManifest.xml'
+        profile.manifest.srcFile 'src/tv/AndroidManifest.xml'
+        release.manifest.srcFile 'src/tv/AndroidManifest.xml'
+        // Instead of upstream's, not next to it: both name the app.
+        debug.res.srcDirs = ['src/tvDebug/res']
+        profile.res.srcDirs = ['src/tvDebug/res']
+        release.res.srcDir 'src/tvRelease/res'
+    }
+
+    defaultConfig {
+        // Its own package: installs next to the phone version.
+        applicationId 'com.cxxtms.piliplustv'
+        proguardFile 'src/tv/proguard-rules.pro'
+    }
+
+    // Release signing: the keystore and passwords live in ~/.gradle/gradle.properties
+    // (HEALTHANALYZER_STORE_FILE, _STORE_PASSWORD, _KEY_ALIAS, _KEY_PASSWORD), never in
+    // this project. The same key signs all cxxtms apps. Without them (e.g. on another
+    // machine) the release build is signed with the debug key.
+    def storeFilePath = providers.gradleProperty('HEALTHANALYZER_STORE_FILE').orNull?.trim()
+    if (storeFilePath) {
+        signingConfigs {
+            cxxtms {
+                storeFile file(storeFilePath.replaceFirst('^~', System.getProperty('user.home')))
+                storePassword providers.gradleProperty('HEALTHANALYZER_STORE_PASSWORD').get()
+                keyAlias providers.gradleProperty('HEALTHANALYZER_KEY_ALIAS').get()
+                keyPassword providers.gradleProperty('HEALTHANALYZER_KEY_PASSWORD').get()
+            }
+        }
+    }
+
+    buildTypes {
+        // The debug app for a real TV (tool/tv/build_debug.sh). Flutter's debug
+        // mode runs its code uncompiled, which is far too slow there.
+        profile {
+            applicationIdSuffix = '.debug'
+        }
+        release {
+            // The full version name comes from tool/tv/ci/version.properties.
+            versionNameSuffix = ''
+            if (storeFilePath) {
+                signingConfig signingConfigs.cxxtms
+            }
+        }
+    }
+}

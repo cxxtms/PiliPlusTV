@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Stands in for a Gradle wrapper, so that the shared release workflow
+# (cxxtms/workflows, android-release.yml) can build this Flutter app as it
+# builds the other apps: it runs `./gradlew testDebugUnitTest` and
+# `./gradlew assembleRelease` in this folder.
+set -euo pipefail
+
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/env.sh"
+cd "$TV_REPO"
+
+version_name="$(sed -nE 's/^versionName *= *//p' tool/tv/ci/version.properties)"
+if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+  echo "The version code is the number of commits: check out all of them." >&2
+  exit 1
+fi
+version_code="$(git rev-list --count HEAD)"
+
+ready=false
+prepare() {
+  [ "$ready" = true ] && return
+  tool/tv/setup.sh
+  flutter pub get --enforce-lockfile
+  ready=true
+}
+
+for task in "$@"; do
+  case "$task" in
+    testDebugUnitTest)
+      prepare
+      flutter analyze --no-pub --no-fatal-infos lib/tv test/tv
+      flutter test --no-pub test/tv
+      ;;
+    assembleRelease)
+      prepare
+      # What upstream's lib/scripts/build.ps1 passes on, for the about page
+      # and the update check.
+      flutter build apk --release --split-per-abi --no-pub \
+        --target-platform android-arm,android-arm64 \
+        --build-name "$version_name" \
+        --build-number "$version_code" \
+        --dart-define "pili.name=$version_name" \
+        --dart-define "pili.code=$version_code" \
+        --dart-define "pili.hash=$(git rev-parse HEAD)" \
+        --dart-define "pili.time=$(date +%s)"
+      ;;
+    *)
+      echo "Unknown task: $task" >&2
+      exit 1
+      ;;
+  esac
+done

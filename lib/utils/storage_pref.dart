@@ -35,6 +35,7 @@ import 'package:PiliPlus/plugin/pl_player/models/bottom_progress_behavior.dart';
 import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/hwdec_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/tv/tv_mode.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
@@ -1061,6 +1062,7 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.isWindowMaximized, defaultValue: false);
 
   static bool get keyboardControl =>
+      TvMode.enabled ||
       _setting.get(SettingBoxKey.keyboardControl, defaultValue: true);
 
   static bool get pauseOnMinimize =>
