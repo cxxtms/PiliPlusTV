@@ -1,5 +1,6 @@
 package com.cxxtms.piliplustv;
 
+import android.app.Activity;
 import android.app.UiModeManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -8,12 +9,22 @@ import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
 
 import com.github.dart_lang.jni_flutter.JniFlutterPlugin;
 
 /** What the TV version needs from Android. Called from lib/tv/tv_bridge.dart. */
 public final class TvBridge {
+    private static final long KEYBOARD_CHECK_MS = 100;
+    private static final int KEYBOARD_CHECKS = 30;
+
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static Runnable keyboardCheck;
     private static WifiManager.MulticastLock multicastLock;
 
     private TvBridge() {
@@ -55,6 +66,52 @@ public final class TvBridge {
         if (multicastLock != null && multicastLock.isHeld()) {
             multicastLock.release();
         }
+    }
+
+    /**
+     * Gives the keyboard that is about to open the keys of the remote.
+     *
+     * <p>To save memory, TVs such as the Chromecast refuse an app the connection to the keyboard
+     * until it has asked to show it (config_preventImeStartupUnlessTextEditor). Flutter connects
+     * first and shows then, so the keyboard comes up, but the app is not connected to it
+     * ("Ignoring onBind: cur seq=-1") and keeps the keys for itself. Connecting again once it is
+     * there repairs that, provided the view says it is a text editor (see tv.gradle): else the
+     * system refuses again and closes the keyboard.
+     */
+    public static void connectKeyboard(long engineId) {
+        // Not later: it throws once the engine is gone.
+        Activity activity = JniFlutterPlugin.getActivity(engineId);
+        if (activity == null) return;
+        mainHandler.post(() -> {
+            if (keyboardCheck != null) mainHandler.removeCallbacks(keyboardCheck);
+            keyboardCheck = new Runnable() {
+                private int checks;
+
+                @Override
+                public void run() {
+                    View view = activity.getCurrentFocus();
+                    if (activity.isDestroyed()) {
+                        keyboardCheck = null;
+                    } else if (view != null && view.onCheckIsTextEditor()
+                            && isKeyboardShown(view)) {
+                        keyboardCheck = null;
+                        activity.getSystemService(InputMethodManager.class).restartInput(view);
+                    } else if (++checks < KEYBOARD_CHECKS) {
+                        mainHandler.postDelayed(this, KEYBOARD_CHECK_MS);
+                    } else {
+                        keyboardCheck = null;
+                    }
+                }
+            };
+            mainHandler.postDelayed(keyboardCheck, KEYBOARD_CHECK_MS);
+        });
+    }
+
+    private static boolean isKeyboardShown(View view) {
+        // Before Android 11 there is no way to ask; it has been requested by now.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true;
+        WindowInsets insets = view.getRootWindowInsets();
+        return insets != null && insets.isVisible(WindowInsets.Type.ime());
     }
 
     public static boolean hasHardwareDecoder(String mimeType) {

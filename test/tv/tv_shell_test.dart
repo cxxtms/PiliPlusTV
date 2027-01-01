@@ -1,3 +1,8 @@
+import 'package:PiliPlus/common/widgets/dialog/export_import.dart';
+import 'package:PiliPlus/common/widgets/flutter/text_field/controller.dart';
+import 'package:PiliPlus/common/widgets/flutter/text_field/text_field.dart';
+import 'package:PiliPlus/common/widgets/radio_widget.dart';
+import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliPlus/tv/focus/tv_focus_ring.dart';
 import 'package:PiliPlus/tv/focus/tv_shell.dart';
 import 'package:PiliPlus/tv/focus/tv_tap_targets.dart';
@@ -382,6 +387,231 @@ void main() {
     expect(_focused, 'retry');
     await _press(tester, LogicalKeyboardKey.arrowLeft);
     expect(_focused, 'side bar');
+  });
+
+  /// Opens [dialog] over an empty page, and waits for the focus to be in it.
+  Future<void> openDialog(WidgetTester tester, Widget dialog) async {
+    await tester.pumpWidget(
+      GetMaterialApp(
+        builder: FlutterSmartDialog.init(
+          builder: (_, child) => TvShell(child: child!),
+        ),
+        navigatorObservers: [FlutterSmartDialog.observer],
+        home: const Scaffold(),
+      ),
+    );
+    showDialog<void>(context: Get.context!, builder: (_) => dialog);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+  }
+
+  Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+    await tester.sendKeyEvent(key);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  bool isOn(String text) {
+    final context = FocusManager.instance.primaryFocus!.context!;
+    return find
+        .descendant(
+          of: find.byElementPredicate((element) => element == context),
+          matching: find.text(text),
+        )
+        .evaluate()
+        .isNotEmpty;
+  }
+
+  testWidgets('chooses an account, then goes on to OK', (tester) async {
+    // Like the dialog after the login.
+    var account = 'anonymous';
+    String? confirmed;
+    await openDialog(
+      tester,
+      StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('accounts'),
+          content: SingleChildScrollView(
+            child: RadioGroup<String>(
+              groupValue: account,
+              onChanged: (value) => setState(() => account = value!),
+              child: Column(
+                mainAxisSize: .min,
+                crossAxisAlignment: .start,
+                children: [
+                  for (final name in ['anonymous', 'me'])
+                    RadioWidget<String>(value: name, title: Text(name)),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () {}, child: const Text('cancel')),
+            TextButton(
+              onPressed: () => confirmed = account,
+              child: const Text('confirm'),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(isOn('anonymous'), isTrue);
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(isOn('me'), isTrue);
+    expect(account, 'anonymous', reason: 'moving chooses nothing');
+    await press(tester, LogicalKeyboardKey.select);
+    expect(account, 'me');
+    expect(isOn('me'), isTrue);
+
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(isOn('cancel') || isOn('confirm'), isTrue);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    expect(isOn('confirm'), isTrue);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(confirmed, 'me');
+    await press(tester, LogicalKeyboardKey.arrowUp);
+    expect(isOn('me'), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('leaves a text field of many lines', (tester) async {
+    Object? imported;
+    await openDialog(tester, const SizedBox());
+    importFromInput<Map<String, dynamic>>(
+      Get.context!,
+      title: 'settings',
+      onImport: (json) => imported = json,
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await tester.enterText(find.byType(TextField), '{\n"a": 1,\n"b": 2\n}');
+    // In the first line, so that Down could also go to the next one.
+    tester
+        .state<EditableTextState>(find.byType(EditableText))
+        .widget
+        .controller
+        .selection = const TextSelection.collapsed(
+      offset: 1,
+    );
+    await tester.pump();
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(isOn('取消') || isOn('确定'), isTrue);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    expect(isOn('确定'), isTrue);
+
+    await press(tester, LogicalKeyboardKey.arrowUp);
+    expect(
+      FocusManager.instance.primaryFocus!.context!
+          .findAncestorStateOfType<EditableTextState>(),
+      isNotNull,
+    );
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(imported, {'a': 1, 'b': 2});
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('leaves the text field for comments', (tester) async {
+    final controller = RichTextEditingController();
+    addTearDown(controller.dispose);
+    await openDialog(
+      tester,
+      AlertDialog(
+        content: RichTextField(
+          controller: controller,
+          autofocus: true,
+          minLines: 4,
+          maxLines: 8,
+        ),
+        actions: [TextButton(onPressed: () {}, child: const Text('send'))],
+      ),
+    );
+    expect(isOn('send'), isFalse);
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(isOn('send'), isTrue);
+    await press(tester, LogicalKeyboardKey.arrowUp);
+    expect(isOn('send'), isFalse);
+    tester.testTextInput.hide();
+    await press(tester, LogicalKeyboardKey.select);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('goes from the end of a text to the button beside it', (
+    tester,
+  ) async {
+    final controller = RichTextEditingController(
+      items: [RichTextItem.fromStart('ab')],
+    );
+    addTearDown(controller.dispose);
+    await openDialog(
+      tester,
+      AlertDialog(
+        content: Row(
+          children: [
+            TextButton(onPressed: () {}, child: const Text('emoji')),
+            Expanded(
+              child: RichTextField(controller: controller, autofocus: true),
+            ),
+            TextButton(onPressed: () {}, child: const Text('send')),
+          ],
+        ),
+      ),
+    );
+    bool isInText() =>
+        FocusManager.instance.primaryFocus!.context!
+            .findAncestorWidgetOfExactType<RichTextField>() !=
+        null;
+    controller.selection = const TextSelection.collapsed(offset: 1);
+    await tester.pump();
+    expect(isInText(), isTrue);
+
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    expect(isInText(), isTrue, reason: 'there is more text on that side');
+    expect(controller.selection.baseOffset, 2);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    expect(isOn('send'), isTrue);
+
+    await press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(isInText(), isTrue);
+    controller.selection = const TextSelection.collapsed(offset: 0);
+    await tester.pump();
+    await press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(isOn('emoji'), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('moves through the choices of a setting without choosing', (
+    tester,
+  ) async {
+    await openDialog(tester, const SizedBox());
+    int? chosen;
+    showDialog<int>(
+      context: Get.context!,
+      builder: (_) => const SelectDialog<int>(
+        title: 'quality',
+        value: 1,
+        values: [(1, 'one'), (2, 'two'), (3, 'three')],
+      ),
+    ).then((value) => chosen = value);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(find.text('quality'), findsOneWidget);
+    expect(isOn('three'), isTrue);
+    // No way round from the last one to the first.
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(isOn('three'), isTrue);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(find.text('quality'), findsNothing);
+    expect(chosen, 3);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('the focus is back in the page once a dialog above it closed', (

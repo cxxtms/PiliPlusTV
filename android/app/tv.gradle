@@ -2,6 +2,83 @@
 // from the last line of build.gradle.kts, so that file and the manifest stay as
 // upstream has them and merges stay simple.
 
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.FramesComputationMode
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.Opcodes
+
+/**
+ * Adds to Flutter's view:
+ *
+ *   public boolean onCheckIsTextEditor() { return TvKeyboard.isTextEditor(textInputPlugin); }
+ *
+ * Flutter never says that it is a text editor. On TVs that save memory
+ * (config_preventImeStartupUnlessTextEditor, e.g. the Chromecast) the system then refuses to
+ * connect it to the keyboard: the keyboard is there, but gets no keys from the remote.
+ * See TvBridge.connectKeyboard.
+ */
+abstract class TextEditorFactory implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+    static final String VIEW = 'io/flutter/embedding/android/FlutterView'
+    static final String PLUGIN = 'Lio/flutter/plugin/editing/TextInputPlugin;'
+
+    @Override
+    boolean isInstrumentable(ClassData classData) {
+        return classData.className == VIEW.replace('/', '.')
+    }
+
+    @Override
+    ClassVisitor createClassVisitor(ClassContext classContext, ClassVisitor next) {
+        return new TextEditorVisitor(next)
+    }
+}
+
+class TextEditorVisitor extends ClassVisitor {
+    private boolean hasField
+
+    TextEditorVisitor(ClassVisitor next) {
+        super(Opcodes.ASM9, next)
+    }
+
+    @Override
+    org.objectweb.asm.FieldVisitor visitField(int access, String name, String type, String signature, Object value) {
+        if (name == 'textInputPlugin' && type == TextEditorFactory.PLUGIN) hasField = true
+        return super.visitField(access, name, type, signature, value)
+    }
+
+    @Override
+    org.objectweb.asm.MethodVisitor visitMethod(int access, String name, String type, String signature, String[] exceptions) {
+        if (name == 'onCheckIsTextEditor') {
+            throw new IllegalStateException('FlutterView has its own onCheckIsTextEditor now: remove this from tv.gradle')
+        }
+        return super.visitMethod(access, name, type, signature, exceptions)
+    }
+
+    @Override
+    void visitEnd() {
+        if (!hasField) throw new IllegalStateException('FlutterView has no textInputPlugin any more: adapt tv.gradle')
+        def method = super.visitMethod(Opcodes.ACC_PUBLIC, 'onCheckIsTextEditor', '()Z', null, null)
+        method.visitCode()
+        method.visitVarInsn(Opcodes.ALOAD, 0)
+        method.visitFieldInsn(Opcodes.GETFIELD, TextEditorFactory.VIEW, 'textInputPlugin', TextEditorFactory.PLUGIN)
+        method.visitMethodInsn(Opcodes.INVOKESTATIC, 'com/cxxtms/piliplustv/TvKeyboard', 'isTextEditor', "(${TextEditorFactory.PLUGIN})Z".toString(), false)
+        method.visitInsn(Opcodes.IRETURN)
+        method.visitMaxs(1, 1)
+        method.visitEnd()
+        super.visitEnd()
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.instrumentation.transformClassesWith(TextEditorFactory, InstrumentationScope.ALL) {}
+        variant.instrumentation.setAsmFramesComputationMode(FramesComputationMode.COPY_FRAMES)
+    }
+}
+
 android {
     sourceSets {
         main {

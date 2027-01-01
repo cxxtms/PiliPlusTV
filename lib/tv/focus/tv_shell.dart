@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:PiliPlus/common/widgets/flutter/text_field/editable_text.dart'
+    as rich;
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/tv/cast/tv_cast_service.dart';
 import 'package:PiliPlus/tv/focus/tv_focus_ring.dart';
@@ -7,6 +9,7 @@ import 'package:PiliPlus/tv/focus/tv_geometry.dart';
 import 'package:PiliPlus/tv/focus/tv_key_owner.dart';
 import 'package:PiliPlus/tv/focus/tv_tap_targets.dart';
 import 'package:PiliPlus/tv/focus/tv_traversal.dart';
+import 'package:PiliPlus/tv/tv_bridge.dart';
 import 'package:PiliPlus/tv/tv_mode.dart';
 import 'package:PiliPlus/tv/tv_route.dart';
 import 'package:flutter/gestures.dart';
@@ -71,7 +74,8 @@ class _TvShellState extends State<TvShell> {
     super.initState();
     FocusManager.instance
       ..highlightStrategy = FocusHighlightStrategy.alwaysTraditional
-      ..addEarlyKeyEventHandler(_onKey);
+      ..addEarlyKeyEventHandler(_onKey)
+      ..addListener(_onFocusChanged);
     if (TvMode.enabled) TvCastService.instance.init();
     _focusTimer = Timer.periodic(
       const Duration(milliseconds: 250),
@@ -83,11 +87,24 @@ class _TvShellState extends State<TvShell> {
   void dispose() {
     _focusTimer?.cancel();
     _okTimer?.cancel();
-    FocusManager.instance.removeEarlyKeyEventHandler(_onKey);
+    FocusManager.instance
+      ..removeEarlyKeyEventHandler(_onKey)
+      ..removeListener(_onFocusChanged);
     super.dispose();
   }
 
   // ---- focus ---- //
+
+  /// A text field opens the keyboard when it gets the focus.
+  void _onFocusChanged() {
+    if (_textFieldOf(FocusManager.instance.primaryFocus) != null) {
+      _connectKeyboard();
+    }
+  }
+
+  static void _connectKeyboard() {
+    if (TvMode.enabled) TvBridge.connectKeyboard();
+  }
 
   FocusNode? get _focused {
     final node = FocusManager.instance.primaryFocus;
@@ -179,6 +196,58 @@ class _TvShellState extends State<TvShell> {
 
   // ---- keys ---- //
 
+  static final _directions = <LogicalKeyboardKey, TraversalDirection>{
+    LogicalKeyboardKey.arrowUp: .up,
+    LogicalKeyboardKey.arrowDown: .down,
+    LogicalKeyboardKey.arrowLeft: .left,
+    LogicalKeyboardKey.arrowRight: .right,
+  };
+
+  /// The text field that [node] is of, if it is of one: Flutter's, or the app's
+  /// own for comments with pictures in them.
+  static ({VoidCallback openKeyboard, TextEditingValue value})? _textFieldOf(
+    FocusNode? node,
+  ) {
+    final context = node?.context;
+    if (context == null || !context.mounted) return null;
+    if (context.findAncestorStateOfType<EditableTextState>()
+        case final field?) {
+      return (
+        openKeyboard: field.requestKeyboard,
+        value: field.textEditingValue,
+      );
+    }
+    if (context.findAncestorStateOfType<rich.EditableTextState>()
+        case final field?) {
+      return (
+        openKeyboard: field.requestKeyboard,
+        value: field.textEditingValue,
+      );
+    }
+    return null;
+  }
+
+  /// Whether the cursor can go no further to that side.
+  static bool _isAtEnd(TextEditingValue value, {required bool left}) {
+    final selection = value.selection;
+    if (!selection.isValid) return true;
+    return selection.isCollapsed &&
+        (left
+            ? selection.baseOffset == 0
+            : selection.baseOffset == value.text.length);
+  }
+
+  static bool _isInRadioGroup(FocusNode? node) {
+    final context = node?.context;
+    if (context == null || !context.mounted) return false;
+    var isIn = false;
+    context.visitAncestorElements((element) {
+      isIn = element.widget is RadioGroup;
+      return !isIn;
+    });
+    return isIn;
+  }
+
   KeyEventResult _onKey(KeyEvent event) {
     TvTapNode.prune();
     _isHeld = event is KeyRepeatEvent;
@@ -189,22 +258,41 @@ class _TvShellState extends State<TvShell> {
     }
     final key = event.logicalKey;
     final primary = FocusManager.instance.primaryFocus;
-    final editable = primary?.context
-        ?.findAncestorStateOfType<EditableTextState>();
 
-    if (editable != null) {
-      // Up and Down leave the text field; the rest is for typing.
-      if (event is! KeyUpEvent &&
-          (key == .arrowUp || key == .arrowDown) &&
-          editable.widget.maxLines == 1) {
-        _move(key == .arrowUp ? .up : .down);
+    if (_textFieldOf(primary) case final field?) {
+      // Up and Down leave the text field, also one of many lines: nothing else
+      // would lead to the buttons below it. The rest is for typing. While the
+      // on-screen keyboard is open, it takes the keys before they get here.
+      if (key == .arrowUp || key == .arrowDown) {
+        if (event is! KeyUpEvent) _move(key == .arrowUp ? .up : .down);
         return .handled;
       }
-      if (key == .select) {
-        if (event is KeyDownEvent) editable.requestKeyboard();
+      // Left and Right move the cursor, and from the end of the text go on to
+      // the buttons beside it.
+      if ((key == .arrowLeft || key == .arrowRight) &&
+          event is! KeyUpEvent &&
+          _isAtEnd(field.value, left: key == .arrowLeft)) {
+        if (event is KeyDownEvent) _move(key == .arrowLeft ? .left : .right);
+        return .handled;
+      }
+      if (key == .select || key == .gameButtonA) {
+        // The focus may have come here while OK was down.
+        _okTimer?.cancel();
+        _okDown = false;
+        if (event is KeyDownEvent) {
+          field.openKeyboard();
+          _connectKeyboard();
+        }
         return .handled;
       }
       return .ignored;
+    }
+
+    // A group of radio buttons would choose the next one with every move, and
+    // never let the focus out. Here OK chooses.
+    if (_directions[key] case final direction? when _isInRadioGroup(primary)) {
+      if (event is! KeyUpEvent) _move(direction);
+      return .handled;
     }
 
     if (TvShell.okKeys.contains(key)) {
